@@ -1,0 +1,49 @@
+
+name: Run Node.js Server with Cloudflare Tunnel
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+jobs:
+  run-server:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install Dependencies
+        run: npm install
+
+      - name: Start Node.js Application
+        run: |
+          nohup npm start > app.log 2>&1 &
+          echo $! > app.pid
+
+      - name: Install Cloudflare Tunnel
+        run: |
+          curl -L \
+            https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 \
+            -o cloudflared
+          chmod +x cloudflared
+          sudo mv cloudflared /usr/local/bin/cloudflared
+
+      - name: Start Cloudflare Tunnel
+        env:
+          PORT: 3300
+        run: |
+          echo "Starting Cloudflare Tunnel..."
+
+          cloudflared tunnel \
+            --url http://localhost:${PORT} \
+            --no-autoupdate 2>&1 | tee tunnel.log
