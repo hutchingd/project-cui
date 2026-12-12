@@ -1,53 +1,278 @@
 
-name: Run Node.js Server with Cloudflare Tunnel
+name: CC Project Cloud Development Environment
 
 on:
   workflow_dispatch:
   push:
-    branches:
-      - main
+    branches: [main]
+
+permissions:
+  contents: read
 
 jobs:
-  run-server:
-    runs-on: ubuntu-latest
+  cloud:
+    runs-on: ubuntu-24.04
     timeout-minutes: 350
 
     steps:
+      # ==========================================
+      # CHECKOUT
+      # ==========================================
+
       - name: Checkout Repository
         uses: actions/checkout@v4
+
+      # ==========================================
+      # SYSTEM PACKAGES
+      # ==========================================
+
+      - name: Install Linux Development Tools
+        run: |
+          sudo apt-get update
+
+          sudo apt-get install -y \
+            build-essential \
+            clang \
+            clang-tools \
+            lld \
+            llvm \
+            cmake \
+            ninja-build \
+            make \
+            pkg-config \
+            git \
+            curl \
+            wget \
+            unzip \
+            zip \
+            p7zip-full \
+            xz-utils \
+            jq \
+            python3 \
+            python3-pip \
+            python3-venv \
+            python3-dev \
+            libssl-dev \
+            libcurl4-openssl-dev \
+            libgl1-mesa-dev \
+            libx11-dev \
+            libxext-dev \
+            libxrandr-dev \
+            libxi-dev \
+            libxinerama-dev \
+            libxcursor-dev \
+            libasound2-dev
+
+      # ==========================================
+      # NODE.JS
+      # ==========================================
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 22
 
-      - name: Install Dependencies
-        run: npm install
-
-      - name: Install Cloudflared
+      - name: Install Node Packages
         run: |
-          curl -L https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o cloudflared
-          chmod +x cloudflared
-          sudo mv cloudflared /usr/local/bin/cloudflared
+          npm install -g \
+            @opencode/cli \
+            pnpm \
+            yarn \
+            bun \
+            typescript \
+            tsx \
+            nodemon \
+            localtunnel
 
-      - name: Start Application
+          node --version
+          npm --version
+          opencode --version
+          bun --version
+          pnpm --version
+
+      # ==========================================
+      # PYTHON
+      # ==========================================
+
+      - name: Setup Python Tools
         run: |
-          PORT=3300 nohup npm start > app.log 2>&1 &
+          python3 -m pip install --user --break-system-packages \
+            requests \
+            httpx \
+            aiohttp \
+            flask \
+            fastapi \
+            uvicorn \
+            numpy \
+            pillow
+
+      # ==========================================
+      # RUST
+      # ==========================================
+
+      - name: Install Rust Toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install Cargo Tools
+        run: |
+          rustc --version
+          cargo --version
+
+      # ==========================================
+      # ANDROID SDK + NDK
+      # ==========================================
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK and NDK
+        run: |
+          yes | sdkmanager --licenses || true
+
+          sdkmanager \
+            "platform-tools" \
+            "platforms;android-35" \
+            "build-tools;35.0.0" \
+            "ndk;29.0.14206865"
+
+          echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/29.0.14206865" >> "$GITHUB_ENV"
+
+      # ==========================================
+      # GEODE CLI
+      # ==========================================
+
+      - name: Install Geode CLI
+        uses: geode-sdk/cli/.github/actions/setup@main
+        with:
+          version: latest
+
+      - name: Install Geode SDK
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/.geode-sdk"
+
+          geode sdk install "$GITHUB_WORKSPACE/.geode-sdk"
+
+          echo "GEODE_SDK=$GITHUB_WORKSPACE/.geode-sdk" >> "$GITHUB_ENV"
+          echo "CPM_SOURCE_CACHE=$GITHUB_WORKSPACE/cpm-cache" >> "$GITHUB_ENV"
+
+      # ==========================================
+      # GEODE PLATFORM TOOLCHAINS
+      # ==========================================
+
+      - name: Install Geode Linux Cross-Compilation Tools
+        run: |
+          geode sdk install-linux
+
+      - name: Install Geode Platform Binaries
+        run: |
+          for PLATFORM in android32 android64 win mac ios; do
+            echo "Installing Geode binaries: $PLATFORM"
+
+            geode sdk install-binaries \
+              --platform "$PLATFORM" || {
+                echo "WARNING: Could not install $PLATFORM binaries"
+              }
+          done
+
+      # ==========================================
+      # BUILD ENVIRONMENT CHECK
+      # ==========================================
+
+      - name: Verify Development Environment
+        run: |
+          echo "===== DEVELOPMENT TOOLS ====="
+
+          node --version
+          npm --version
+          python3 --version
+          rustc --version
+          cargo --version
+
+          clang --version
+          cmake --version
+          ninja --version
+
+          echo "===== OPENCODE ====="
+          opencode --version
+
+          echo "===== GEODE ====="
+          geode --version
+
+          echo "===== ANDROID ====="
+          adb version
+          ls "$ANDROID_NDK_ROOT"
+
+      # ==========================================
+      # PROJECT DEPENDENCIES
+      # ==========================================
+
+      - name: Install Project Dependencies
+        run: |
+          if [ -f package.json ]; then
+            npm install
+          else
+            echo "No package.json found in repository root."
+          fi
+
+      # ==========================================
+      # LOCAL TUNNEL
+      # ==========================================
+
+      - name: Start Project on Port 3300
+        env:
+          PORT: 3300
+        run: |
+          if [ ! -f package.json ]; then
+            echo "Cannot run npm start: package.json missing."
+            exit 1
+          fi
+
+          nohup npm start > app.log 2>&1 &
           echo $! > app.pid
-          sleep 5
-          cat app.log
 
-      - name: Start Cloudflare Tunnel
-        run: |
-          cloudflared tunnel --url http://localhost:3300 --no-autoupdate > tunnel.log 2>&1 &
-          echo $! > tunnel.pid
+          READY=0
 
           for i in {1..30}; do
-            URL=$(grep -o 'https://[-a-zA-Z0-9]*\.trycloudflare\.com' tunnel.log | head -n 1)
-            if [ -n "$URL" ]; then
-              echo "PUBLIC URL: $URL"
+            if curl -fsS http://127.0.0.1:3300/ -o /dev/null; then
+              READY=1
               break
             fi
+
+            if ! kill -0 "$(cat app.pid)" 2>/dev/null; then
+              cat app.log
+              exit 1
+            fi
+
+            sleep 2
+          done
+
+          if [ "$READY" != "1" ]; then
+            cat app.log
+            exit 1
+          fi
+
+      - name: Start LocalTunnel
+        run: |
+          nohup lt \
+            --port 3300 \
+            --local-host 127.0.0.1 \
+            --subdomain project-tunnel \
+            > tunnel.log 2>&1 &
+
+          echo $! > tunnel.pid
+
+      - name: Display Public URL
+        run: |
+          URL=""
+
+          for i in {1..60}; do
+            URL=$(grep -oE 'https://[a-zA-Z0-9.-]+\.loca\.lt' tunnel.log | head -n 1 || true)
+
+            if [ -n "$URL" ]; then
+              break
+            fi
+
             sleep 2
           done
 
@@ -56,6 +281,59 @@ jobs:
             exit 1
           fi
 
-      - name: Keep Server Alive
+          echo "=================================="
+          echo "CC PROJECT CLOUD ENVIRONMENT"
+          echo "=================================="
+          echo "PUBLIC URL: $URL"
+          echo "PORT: 3300"
+          echo "OPENCODE: INSTALLED"
+          echo "GEODE SDK: INSTALLED"
+          echo "ANDROID NDK: INSTALLED"
+          echo "=================================="
+
+      # ==========================================
+      # FIVE HOUR SESSION
+      # ==========================================
+
+      - name: Keep Environment Running
         run: |
-          tail -f app.log
+          END=$((SECONDS + 17800))
+
+          while [ "$SECONDS" -lt "$END" ]; do
+            for NAME in app tunnel; do
+              PID=$(cat "$NAME.pid")
+
+              if ! kill -0 "$PID" 2>/dev/null; then
+                echo "$NAME stopped!"
+                cat "$NAME.log" || true
+                exit 1
+              fi
+            done
+
+            sleep 20
+          done
+
+          echo "Five-hour session completed."
+
+      # ==========================================
+      # AUTOMATIC RESTART
+      # ==========================================
+
+      - name: Restart Workflow
+        if: success()
+        env:
+          GH_TOKEN: ${{ secrets.GH_PAT }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "GH_PAT secret is missing."
+            exit 1
+          fi
+
+          kill "$(cat tunnel.pid)" 2>/dev/null || true
+          kill "$(cat app.pid)" 2>/dev/null || true
+
+          gh workflow run run.yml \
+            --repo "$GITHUB_REPOSITORY" \
+            --ref "$GITHUB_REF_NAME"
+
+          echo "Next session triggered."
