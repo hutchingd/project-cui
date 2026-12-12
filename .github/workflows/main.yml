@@ -148,6 +148,12 @@ jobs:
         with:
           version: latest
 
+      - name: Create Geode CI Profile
+        run: |
+          mkdir -p "$HOME/gd"
+          mkdir -p "$HOME/gd/geode/mods"
+          geode profile add --name CI "$HOME/gd/GeometryDash.exe" win
+
       - name: Install Geode SDK
         run: |
           mkdir -p "$GITHUB_WORKSPACE/.geode-sdk"
