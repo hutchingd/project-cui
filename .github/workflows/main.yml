@@ -80,8 +80,7 @@ jobs:
             bun \
             typescript \
             tsx \
-            nodemon \
-            localtunnel
+            nodemon
 
           node --version
           npm --version
@@ -223,7 +222,7 @@ jobs:
           fi
 
       # ==========================================
-      # LOCAL TUNNEL
+      # APP + NGROK TUNNEL
       # ==========================================
 
       - name: Start Project on Port 3300
@@ -241,7 +240,7 @@ jobs:
           READY=0
 
           for i in {1..30}; do
-            if curl -fsS http://127.0.0.1:3300/ -o /dev/null; then
+            if curl -fsS http://127.0.0.1:3300/api/status -o /dev/null 2>&1 || curl -fsS http://127.0.0.1:3300/ -o /dev/null; then
               READY=1
               break
             fi
@@ -259,39 +258,43 @@ jobs:
             exit 1
           fi
 
-      - name: Start LocalTunnel
+      - name: Install ngrok
         run: |
-          nohup lt \
-            --port 3300 \
-            --local-host 127.0.0.1 \
-            --subdomain project-tunnel \
-            > tunnel.log 2>&1 &
+          curl -sSL https://ngrok-agent.s3.amazonaws.com/ngrok.asc \
+            | sudo tee /etc/apt/trusted.gpg.d/ngrok.asc >/dev/null
+          echo "deb https://ngrok-agent.s3.amazonaws.com buster main" \
+            | sudo tee /etc/apt/sources.list.d/ngrok.list
+          sudo apt-get update && sudo apt-get install -y ngrok
 
+      - name: Start ngrok Tunnel
+        env:
+          NGROK_AUTHTOKEN: ${{ secrets.NGROK_AUTHTOKEN }}
+          NGROK_DOMAIN: ${{ secrets.NGROK_DOMAIN }}
+        run: |
+          if [ -z "$NGROK_AUTHTOKEN" ] || [ -z "$NGROK_DOMAIN" ]; then
+            echo "NGROK_AUTHTOKEN or NGROK_DOMAIN secret is missing."
+            exit 1
+          fi
+
+          ngrok config add-authtoken "$NGROK_AUTHTOKEN"
+          nohup ngrok http 3300 --url="$NGROK_DOMAIN" --log=stdout > tunnel.log 2>&1 &
           echo $! > tunnel.pid
 
       - name: Display Public URL
+        env:
+          NGROK_DOMAIN: ${{ secrets.NGROK_DOMAIN }}
         run: |
-          URL=""
-
-          for i in {1..60}; do
-            URL=$(grep -oE 'https://[a-zA-Z0-9.-]+\.loca\.lt' tunnel.log | head -n 1 || true)
-
-            if [ -n "$URL" ]; then
+          for i in {1..30}; do
+            if curl -fsS "https://$NGROK_DOMAIN/api/status" -o /dev/null 2>&1 || curl -fsS "https://$NGROK_DOMAIN/" -o /dev/null 2>&1; then
               break
             fi
-
             sleep 2
           done
-
-          if [ -z "$URL" ]; then
-            cat tunnel.log
-            exit 1
-          fi
 
           echo "=================================="
           echo "CC PROJECT CLOUD ENVIRONMENT"
           echo "=================================="
-          echo "PUBLIC URL: $URL"
+          echo "PUBLIC URL: https://$NGROK_DOMAIN"
           echo "PORT: 3300"
           echo "OPENCODE: INSTALLED"
           echo "GEODE SDK: INSTALLED"
